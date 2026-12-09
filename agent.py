@@ -9,16 +9,175 @@ Where you edit:   grep -n '✏' agent.py   (six marks, one per place)
 Steps and gates:  https://anthropicpartnerbasecamp.bts.com/
 """
 from __future__ import annotations
+import re
+from pathlib import Path
 from typing import Any, Dict, List
+from support.tools import check_policy as _policy_engine
 from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
                      new_session, next_available_day, record_tool_result,
                      runtime_preamble)
 
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
+FARE_RULES_FILE = Path(__file__).parent / "data" / "americas" / "fare_rules_excerpt.md"
+
+
+def fare_rules(section: str) -> Dict[str, Any]:
+    """Return one section of the Handbook excerpt, word for word. The answer comes
+    from the file only: no match, or no file, says so and lists what exists."""
+    try:
+        text = FARE_RULES_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return {"error": "The fare rules file could not be read, so there is no Handbook text to quote."}
+
+    # Each section starts at a line like "### 6. Care while you wait (per passenger)".
+    parts = re.split(r"^### ", text, flags=re.MULTILINE)[1:]
+    sections = []
+    for part in parts:
+        heading = part.splitlines()[0].strip()
+        number, _, title = heading.partition(". ")
+        sections.append({"number": number, "title": title, "text": "### " + part.strip()})
+
+    query = re.sub(r"^section\s+", "", (section or "").strip().lower()).rstrip(".")
+    for s in sections:
+        if query and query == s["number"]:
+            return {"section": s["number"] + ". " + s["title"], "text": s["text"]}
+    for s in sections:
+        if query and query in s["title"].lower():
+            return {"section": s["number"] + ". " + s["title"], "text": s["text"]}
+
+    available = ", ".join(s["number"] + " (" + s["title"] + ")" for s in sections)
+    return {"error": "No section matches %r. Available sections: %s." % (section, available)}
+
+
+def care_entitlements(pnr, cause_code, delay_minutes, status, wait_minutes_for_alternative=None):
+    """Meal, hotel and ground care only. It asks the same engine that check_policy
+    uses, so the amounts cannot disagree, and returns just the care part."""
+    decision = _policy_engine(pnr, cause_code, delay_minutes, status, wait_minutes_for_alternative)
+    if "error" in decision:
+        return decision
+    return {
+        "policy_row_id": decision.get("policy_row_id"),
+        "policy_version": decision.get("policy_version"),
+        "care": decision.get("care"),
+        "escalate": decision.get("escalate"),
+    }
+
+
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add
-LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: the functions behind them
+EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for the tools you add
+    {
+        "name": "next_available_day",
+        "description": (
+            "Find the first calendar date on or after a given date that has an open seat "
+            "on a route. Use it when the customer asks when they can first fly, or when "
+            "search_alternatives shows nothing suitable on their original day and you "
+            "need to know how far out the next availability is. It looks at one route and "
+            "one cabin and returns only a date, or nothing if no seat is open. It does not "
+            "return flights, times or prices: use search_alternatives for those, and "
+            "never promise a seat from this date alone."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "origin": {
+                    "type": "string",
+                    "description": "Departure airport, 3-letter code, e.g. 'DEN'. Taken from the booking.",
+                },
+                "dest": {
+                    "type": "string",
+                    "description": "Arrival airport, 3-letter code, e.g. 'AUS'. Taken from the booking.",
+                },
+                "date": {
+                    "type": "string",
+                    "description": "Earliest date to look from, ISO format YYYY-MM-DD, e.g. '2025-05-08'.",
+                },
+                "cabin": {
+                    "type": "string",
+                    "enum": ["Y", "J"],
+                    "description": "Cabin: 'Y' for economy, 'J' for business. Use 'Y' unless the customer asks for business.",
+                },
+            },
+            "required": ["origin", "dest", "date"],
+        },
+    },
+    {
+        "name": "fare_rules",
+        "description": (
+            "Return the text of one section of Larkspur's Handbook (fare rules and the "
+            "Customer Commitment), word for word. Use it when the customer questions an "
+            "answer or asks why something is or is not covered, such as why there is no "
+            "hotel, so you can quote the rule instead of paraphrasing it. It is reference "
+            "reading only: it does not decide what the customer is owed, so use "
+            "check_policy for that, and never present Handbook text as a decision. "
+            "Returns that section's full text, or an error listing the sections that exist."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "section": {
+                    "type": "string",
+                    "description": (
+                        "Which section to read: its number, like '6', or words from its "
+                        "title, like 'care while you wait', 'fare families', "
+                        "'when we delay' or 'chat automation'."
+                    ),
+                },
+            },
+            "required": ["section"],
+        },
+    },
+    {
+        "name": "care_entitlements",
+        "description": (
+            "Say what care Larkspur gives this customer while they wait: the meal credit, "
+            "whether a hotel is covered, and ground transport, with the amounts. Use it, "
+            "instead of check_policy, when the customer asks only about a meal, a hotel or "
+            "transport while they wait. Call it after get_flight_status, with what that "
+            "returned. It does not cover rebooking, refunds or goodwill: use check_policy "
+            "for the full decision. It reads the same policy table as check_policy, so the "
+            "amounts always agree, and it returns the policy_row_id to cite. If it returns "
+            "an escalate entry, a person owns the decision: hand over, do not promise care."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pnr": {
+                    "type": "string",
+                    "description": "The booking's confirmation code. Its fare and loyalty tier are looked up from it.",
+                },
+                "cause_code": {
+                    "type": "string",
+                    "enum": ["WX", "ATC", "MX", "CREW", "SEC"],
+                    "description": "The cause get_flight_status returned.",
+                },
+                "delay_minutes": {
+                    "type": "integer",
+                    "description": "The delay in minutes get_flight_status returned. Use 0 for a cancellation.",
+                },
+                "status": {
+                    "type": "string",
+                    "enum": ["ON_TIME", "DELAYED", "CANCELLED", "DIVERTED"],
+                    "description": "The status get_flight_status returned.",
+                },
+                "wait_minutes_for_alternative": {
+                    "type": "integer",
+                    "description": (
+                        "Optional. For a cancellation or diversion, how many minutes the "
+                        "customer would wait for their new flight, if known. The meal credit "
+                        "depends on it."
+                    ),
+                },
+            },
+            "required": ["pnr", "cause_code", "delay_minutes", "status"],
+        },
+    },
+]
+LOCAL_TOOLS: Dict[str, Any] = {          # ✏️ Build 2, step 2.1: the functions behind them
+    "next_available_day": next_available_day,
+    "fare_rules": fare_rules,
+    "care_entitlements": care_entitlements,
+}
 
 
 def text_of(response) -> str:
