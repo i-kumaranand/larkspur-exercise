@@ -1,5 +1,6 @@
 #dhvani
 #!/usr/bin/env python3
+#Aditya Singh
 """readout.py: one page that says what your agent IS and what it just DID.
 
     python3 readout.py                          # uses .workshop/last_trace.json
