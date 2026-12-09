@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any, Dict, List
+from support import mock_backend
 from support.tools import check_policy as _policy_engine
 from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
                      new_session, next_available_day, record_tool_result,
@@ -48,6 +49,20 @@ def fare_rules(section: str) -> Dict[str, Any]:
 
     available = ", ".join(s["number"] + " (" + s["title"] + ")" for s in sections)
     return {"error": "No section matches %r. Available sections: %s." % (section, available)}
+
+
+def hold_time_left(hold_id: str) -> Dict[str, Any]:
+    """Read-only: time left on a seat hold, against the same fixture clock that
+    hold_seat and confirm_rebooking use. Never creates, extends or confirms."""
+    hold = mock_backend._holds.get(hold_id)
+    if hold is None:
+        return {"status": "error", "reason": "unknown_hold", "hold_id": hold_id}
+    remaining = (hold["expires_at"] - mock_backend.FIXTURE_CLOCK).total_seconds()
+    out = {"hold_id": hold_id, "option_id": hold["option_id"],
+           "expires_at": hold["expires_at"].isoformat()}
+    if remaining <= 0:
+        return {**out, "status": "expired", "minutes_left": 0}
+    return {**out, "status": "active", "minutes_left": round(remaining / 60, 1)}
 
 
 def care_entitlements(pnr, cause_code, delay_minutes, status, wait_minutes_for_alternative=None):
@@ -172,11 +187,34 @@ EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for
             "required": ["pnr", "cause_code", "delay_minutes", "status"],
         },
     },
+    {
+        "name": "hold_time_left",
+        "description": (
+            "Say how much time is left on a seat hold already placed with hold_seat. Use it "
+            "when the customer asks how long they have to decide, or before asking them to "
+            "confirm, so you can warn them if the hold is about to lapse. Read-only: it does "
+            "not place, extend or confirm a hold (use hold_seat and confirm_rebooking for "
+            "that). Returns status 'active' with minutes_left and expires_at, 'expired' "
+            "(tell the customer and offer a new hold), or an unknown_hold error. Time is "
+            "measured against the same clock hold_seat used."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "hold_id": {
+                    "type": "string",
+                    "description": "The hold_id hold_seat returned, e.g. 'HOLD-3FA9C2'. Never guess it or ask the customer for it.",
+                },
+            },
+            "required": ["hold_id"],
+        },
+    },
 ]
 LOCAL_TOOLS: Dict[str, Any] = {          # ✏️ Build 2, step 2.1: the functions behind them
     "next_available_day": next_available_day,
     "fare_rules": fare_rules,
     "care_entitlements": care_entitlements,
+    "hold_time_left": hold_time_left,
 }
 
 
