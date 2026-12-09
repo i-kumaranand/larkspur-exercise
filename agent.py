@@ -68,15 +68,15 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
     answer = ""
     turns = 1
     while response.stop_reason == "tool_use" and turns < MAX_TOOL_CALLS:
-        messages.append({"role": "assistant", "content": text_of(response)})
+        messages.append({"role": "assistant", "content": response.content})
         messages.append({"role": "user", "content": tool_results(response)})
-        answer = text_of(response)
         response = client.messages.create(
             model=MODEL, max_tokens=4096, system=runtime_preamble() + SYSTEM_PROMPT + TONE_ADDENDUM,
             thinking={"type": "adaptive"}, tools=tools, messages=messages,
         )
         turns += 1
 
+    answer = text_of(response)
     return answer
 
 
@@ -118,18 +118,39 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "MM/DD/YYYY"},
+                    "flight_no": {
+                        "type": "string",
+                        "description": "Flight number as on the booking, e.g. 'LK415'.",
+                    },
+                    "date": {
+                        "type": "string",
+                        "description": (
+                            "The flight's local departure date in ISO format YYYY-MM-DD, "
+                            "e.g. '2025-05-08'. Not MM/DD/YYYY."
+                        ),
+                    },
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": "search",
+            "description": (
+                "Find rebooking options for a disrupted booking: ranked alternative "
+                "Larkspur flights with times, seats left and fare difference. Use it after "
+                "get_flight_status shows the customer's flight is cancelled or badly delayed "
+                "and they need another flight. Needs only the PNR. Each option has an "
+                "option_id, which is what hold_seat takes. Do not use it to browse the "
+                "schedule or when the flight is on time."
+            ),
             "input_schema": {
                 "type": "object",
-                "properties": {"pnr": {"type": "string"}},
+                "properties": {
+                    "pnr": {
+                        "type": "string",
+                        "description": "The booking's confirmation code, as given by the customer and returned by lookup_booking.",
+                    },
+                },
                 "required": ["pnr"],
             },
         },
