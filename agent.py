@@ -83,7 +83,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
     prints this list."""
-    return build_tools() + EXTRA_TOOLS + mcp_client.tools()
+    return build_tools() + EXTRA_TOOLS
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -119,23 +119,17 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "type": "object",
                 "properties": {
                     "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "Local departure date of the flight, formatted YYYY-MM-DD (for example 2025-05-08)."},
+                    "date": {"type": "string", "description": "MM/DD/YYYY"},
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": (
-                "Find alternative flights for a customer whose booking is disrupted "
-                "(cancelled, long delay or missed connection). Returns ranked options, each "
-                "with an option_id, flights, date and seats. Use it after get_flight_status "
-                "confirms the disruption, and offer only options this tool returns; never "
-                "invent a flight, time or seat. Pass an option_id to hold_seat to reserve one."
-            ),
+            "description": "search",
             "input_schema": {
                 "type": "object",
-                "properties": {"pnr": {"type": "string", "description": "The customer's booking confirmation code (PNR), e.g. K7PQ2M."}},
+                "properties": {"pnr": {"type": "string"}},
                 "required": ["pnr"],
             },
         },
