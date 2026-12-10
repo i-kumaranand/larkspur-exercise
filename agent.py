@@ -17,7 +17,7 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add (next_available_day now comes over MCP, step 2.2)
+EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add
 LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: the functions behind them
 
 
@@ -119,17 +119,23 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "type": "object",
                 "properties": {
                     "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "MM/DD/YYYY"},
+                    "date": {"type": "string", "description": "Local departure date of the flight, formatted YYYY-MM-DD (for example 2025-05-08)."},
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": "search",
+            "description": (
+                "Find alternative flights for a customer whose booking is disrupted "
+                "(cancelled, long delay or missed connection). Returns ranked options, each "
+                "with an option_id, flights, date and seats. Use it after get_flight_status "
+                "confirms the disruption, and offer only options this tool returns; never "
+                "invent a flight, time or seat. Pass an option_id to hold_seat to reserve one."
+            ),
             "input_schema": {
                 "type": "object",
-                "properties": {"pnr": {"type": "string"}},
+                "properties": {"pnr": {"type": "string", "description": "The customer's booking confirmation code (PNR), e.g. K7PQ2M."}},
                 "required": ["pnr"],
             },
         },
