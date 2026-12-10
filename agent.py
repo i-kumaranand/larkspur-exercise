@@ -82,67 +82,6 @@ def care_entitlements(pnr, cause_code, delay_minutes, status, wait_minutes_for_a
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
 EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for the tools you add
     {
-        "name": "next_available_day",
-        "description": (
-            "Find the first calendar date on or after a given date that has an open seat "
-            "on a route. Use it when the customer asks when they can first fly, or when "
-            "search_alternatives shows nothing suitable on their original day and you "
-            "need to know how far out the next availability is. It looks at one route and "
-            "one cabin and returns only a date, or nothing if no seat is open. It does not "
-            "return flights, times or prices: use search_alternatives for those, and "
-            "never promise a seat from this date alone."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "origin": {
-                    "type": "string",
-                    "description": "Departure airport, 3-letter code, e.g. 'DEN'. Taken from the booking.",
-                },
-                "dest": {
-                    "type": "string",
-                    "description": "Arrival airport, 3-letter code, e.g. 'AUS'. Taken from the booking.",
-                },
-                "date": {
-                    "type": "string",
-                    "description": "Earliest date to look from, ISO format YYYY-MM-DD, e.g. '2025-05-08'.",
-                },
-                "cabin": {
-                    "type": "string",
-                    "enum": ["Y", "J"],
-                    "description": "Cabin: 'Y' for economy, 'J' for business. Use 'Y' unless the customer asks for business.",
-                },
-            },
-            "required": ["origin", "dest", "date"],
-        },
-    },
-    {
-        "name": "fare_rules",
-        "description": (
-            "Return the text of one section of Larkspur's Handbook (fare rules and the "
-            "Customer Commitment), word for word. Use it when the customer questions an "
-            "answer or asks why something is or is not covered, such as why there is no "
-            "hotel, so you can quote the rule instead of paraphrasing it. It is reference "
-            "reading only: it does not decide what the customer is owed, so use "
-            "check_policy for that, and never present Handbook text as a decision. "
-            "Returns that section's full text, or an error listing the sections that exist."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "section": {
-                    "type": "string",
-                    "description": (
-                        "Which section to read: its number, like '6', or words from its "
-                        "title, like 'care while you wait', 'fare families', "
-                        "'when we delay' or 'chat automation'."
-                    ),
-                },
-            },
-            "required": ["section"],
-        },
-    },
-    {
         "name": "care_entitlements",
         "description": (
             "Say what care Larkspur gives this customer while they wait: the meal credit, "
@@ -211,8 +150,6 @@ EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for
     },
 ]
 LOCAL_TOOLS: Dict[str, Any] = {          # ✏️ Build 2, step 2.1: the functions behind them
-    "next_available_day": next_available_day,
-    "fare_rules": fare_rules,
     "care_entitlements": care_entitlements,
     "hold_time_left": hold_time_left,
 }
@@ -279,7 +216,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
     prints this list."""
-    return build_tools() + EXTRA_TOOLS
+    return build_tools() + EXTRA_TOOLS + mcp_client.tools()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
